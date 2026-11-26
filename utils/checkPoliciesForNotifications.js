@@ -6,12 +6,14 @@ const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const atUtcMidnight = (value) => {
     const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
     date.setUTCHours(0, 0, 0, 0);
     return date;
 };
 
 const oneMonthBefore = (value) => {
     const dueDate = atUtcMidnight(value);
+    if (!dueDate) return null;
     const year = dueDate.getUTCFullYear();
     const month = dueDate.getUTCMonth();
     const previousMonthLastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -20,9 +22,10 @@ const oneMonthBefore = (value) => {
 
 const reminderStageForToday = (dueDateValue, today) => {
     const dueDate = atUtcMidnight(dueDateValue);
+    if (!dueDate || !today) return null;
     const daysBeforeDue = Math.round((dueDate - today) / DAY_IN_MS);
 
-    if (oneMonthBefore(dueDate).getTime() === today.getTime()) {
+    if (oneMonthBefore(dueDate)?.getTime() === today.getTime()) {
         return { key: 'one-month', label: 'one month' };
     }
     if (daysBeforeDue === 15) return { key: '15-days', label: '15 days' };
@@ -39,6 +42,14 @@ const checkPoliciesForNotifications = async () => {
         });
 
         for (const policy of policies) {
+            // Never notify for paid records or records whose due date cannot be parsed.
+            // The query already enforces this for normal data; this guard also protects
+            // against legacy/malformed database records.
+            if (policy.paidDate || !atUtcMidnight(policy.dueDate)) {
+                console.warn(`Skipping invalid reminder record ${policy._id}`);
+                continue;
+            }
+
             const stage = reminderStageForToday(policy.dueDate, today);
             if (!stage) continue;
 
@@ -47,7 +58,9 @@ const checkPoliciesForNotifications = async () => {
             );
             if (alreadySent) continue;
 
-            const dueDate = atUtcMidnight(policy.dueDate).toLocaleDateString('en-IN');
+            const dueDate = atUtcMidnight(policy.dueDate).toLocaleDateString('en-IN', {
+                timeZone: 'UTC',
+            });
             await sendEmail(
                 REMINDER_EMAIL,
                 `${stage.label} payment reminder: ${policy.clientName}`,
